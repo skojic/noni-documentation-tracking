@@ -39,5 +39,5 @@ Add a CLI test through a symlink for every install path (done for Claude Code). 
 ## Evidence
 - `node --test --test-reporter=spec tests/tracking.test.mjs` → `ℹ tests 16 · ℹ pass 16 · ℹ fail 0`
 - kvit: `tracking.mjs check` → `PASS`, exit 0
-- `ls -la ~/.claude/skills/noni-documentation-tracking` → symlink to /Users/srki/projects/noni-documentation-tracking
+- `ls -la ~/.claude/skills/noni-documentation-tracking` → symlink to ~/projects/noni-documentation-tracking
 - Bug: `node <link>/scripts/tracking.mjs now` → no output, exit 0, before the fix.

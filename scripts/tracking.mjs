@@ -166,6 +166,7 @@ export function step(dir, id, what) {
   if (!what) throw new Error('describe the step: what was done · result');
   const doc = findById(dir, id);
   if (!doc) throw new Error(`${id} not found`);
+  if (doc.fm.status === 'done') throw new Error(`${id} is done; record new work in a new iteration`);
   const current = stripComments(doc.sections['Steps']);
   const line = `- ${now()} · ${what}`;
   fs.writeFileSync(doc.file, replaceSection(doc.text, 'Steps', current ? `${current}\n${line}` : line));

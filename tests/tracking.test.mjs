@@ -210,6 +210,13 @@ test('steps carry real timestamps; typed or future times fail', () => {
   assert.ok(p.some((x) => x.includes('in the future')));
 });
 
+test('step refuses an iteration that is already done', () => {
+  const { dir } = fresh();
+  T.create(dir, 'iteration', 'A');
+  T.finishIteration(dir, 'I001');
+  assert.throws(() => T.step(dir, 'I001', 'late line'), /I001 is done/);
+});
+
 test('reconstructed steps pass the check and are counted apart', () => {
   const { dir } = fresh();
   const f = T.create(dir, 'iteration', 'A');

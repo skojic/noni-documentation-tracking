@@ -23,6 +23,8 @@ finished:
 - 2026-12-07T19:50:50+01:00 · PR #58 checks all passed (e2e, qa 1-3, gate); merge into main was refused by the session's permission check, because merging deploys to production and the request was commit and push · waiting for the owner
 - 2026-12-07T20:00:46+01:00 · owner asked for the deploy; PR #58 squash-merged as 7aedd00 on the gated head d2f0f74; npm run smoke:prod: 'production serves 7aedd00 and every check passed'
 - 2026-12-07T20:19:35+01:00 · D003 accepted (public, MIT): LICENSE added, SKILL.md and README name MIT; repository about to be made public for the article's download link
+- 2026-12-07T20:36:07+01:00 · nonisoft C001-3 (owner: "yes to all"): local home path in I001 evidence replaced with ~/; git grep /Users/ finds nothing. Earlier commits still contain it (history not rewritten)
+- 2026-12-07T20:36:08+01:00 · step now refuses an iteration that is done (a stray line was accepted on nonisoft I002); new test; node --test: pass 20, fail 0
 
 ## Current state
 <!-- fill: what works now, what does not, what is half-done. Facts a new session can act on. -->
