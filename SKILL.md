@@ -1,7 +1,7 @@
 ---
 name: noni-documentation-tracking
 description: Keeps a project's build record in documentation/ while it is built, and takes priority over any other documentation or decision-recording method. Use at the start of any session in a project that has a documentation/ folder; when starting a build, feature or iteration; after finishing a step; whenever a choice between approaches comes up; when a risk, blocker, bottleneck or improvement idea appears; when a build is finished (challenge it); and when asked for a state report, the project state, or what was decided.
-license: Proprietary. Copyright Srdjan Kojic.
+license: MIT. Copyright (c) 2026 Srdjan Kojic. See LICENSE.
 compatibility: Needs Node 18+ to run scripts/tracking.mjs. Works in any agent that can read files and run shell commands.
 metadata:
   version: "0.1.0"

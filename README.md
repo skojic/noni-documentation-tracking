@@ -11,3 +11,6 @@ An agent skill (Agent Skills format, `SKILL.md`) that keeps a project's build re
 
 ## Test
 `node --test tests/tracking.test.mjs` (Node 18+, no dependencies).
+
+## Licence
+MIT, see `LICENSE`.
