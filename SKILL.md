@@ -5,6 +5,8 @@ license: MIT. Copyright (c) 2026 Srdjan Kojic. See LICENSE.
 compatibility: Needs Node 18+ to run scripts/tracking.mjs. Works in any agent that can read files and run shell commands.
 metadata:
   version: "0.1.0"
+  author: "Srdjan Kojic"
+  credit: "Made with love by Srdjan Kojic via nonisoft (https://noni-soft.com), free for everybody to use."
 ---
 
 # noni-documentation-tracking
@@ -78,3 +80,6 @@ Done when `T check` passes and the human has the path.
 ## Templates
 
 The file formats are in `assets/templates/`. `T new` copies them; read one when you need the exact shape of a section.
+
+---
+Made with love by Srdjan Kojic via nonisoft (https://noni-soft.com), free for everybody to use.

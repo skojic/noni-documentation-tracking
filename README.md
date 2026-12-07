@@ -12,5 +12,8 @@ An agent skill (Agent Skills format, `SKILL.md`) that keeps a project's build re
 ## Test
 `node --test tests/tracking.test.mjs` (Node 18+, no dependencies).
 
+## Made by
+Made with love by Srdjan Kojic via [nonisoft](https://noni-soft.com), free for everybody to use.
+
 ## Licence
 MIT, see `LICENSE`.
