@@ -54,7 +54,10 @@ test('two iterations in progress fail', () => {
   T.create(dir, 'iteration', 'A');
   assert.throws(() => T.create(dir, 'iteration', 'B'), /I001 is still in progress/);
   T.create(dir, 'iteration', 'B', { parallel: true });
-  assert.ok(T.check(dir).problems.some((p) => p.includes('2 iterations in progress')));
+  assert.deepEqual(T.check(dir).problems, [], 'a declared parallel iteration passes');
+  const third = path.join(dir, 'iterations', 'I003-hand-made.md');
+  fs.writeFileSync(third, fs.readFileSync(path.join(dir, 'iterations', fs.readdirSync(path.join(dir, 'iterations'))[0]), 'utf8').replace('id: I001', 'id: I003'));
+  assert.ok(T.check(dir).problems.some((p) => p.includes('2 iterations in progress without a parallel_with line (I001, I003)')));
 });
 
 test('references to missing ids fail', () => {
@@ -414,4 +417,80 @@ test('C002-6: proposals get ids and stay in the report until closed; status flag
   T.proposalSet(dir, 'P001', 'done', 'cache added');
   assert.match(T.status(dir), /open proposals: none/);
   assert.throws(() => T.proposalSet(dir, 'P001', 'maybe'), /status must be one of/);
+});
+
+// ---------- parallel sessions (I007) ----------
+
+test('--parallel records parallel_with; a bad parallel_with fails; status says which is which', () => {
+  const { dir } = fresh();
+  T.create(dir, 'iteration', 'Mine');
+  const other = T.create(dir, 'iteration', 'Other session', { parallel: true });
+  assert.match(fs.readFileSync(other, 'utf8'), /^parallel_with: I001$/m);
+  const st = T.status(dir);
+  assert.match(st, /I002 Other session \(parallel with I001\)/);
+  assert.match(st, /record only into the one you opened; report with --from/);
+  fs.writeFileSync(other, fs.readFileSync(other, 'utf8').replace('parallel_with: I001', 'parallel_with: I009'));
+  assert.ok(T.check(dir).problems.some((p) => p.includes('parallel_with names I009, which is not an iteration')));
+  assert.throws(() => T.create(dir, 'iteration', 'Third'), /pass --parallel if it is another session's work/);
+});
+
+test('report: sections come from the named or latest finished iteration, never an empty open one', () => {
+  const { dir } = fresh();
+  const mine = T.create(dir, 'iteration', 'Mine');
+  fill(mine, { ...FULL, 'Current state': 'MY STATE', Bottlenecks: 'MY BOTTLENECK', 'Proposals for improvement': 'MY PROPOSAL' });
+  const other = T.create(dir, 'iteration', 'Theirs', { parallel: true });
+  fill(other, { ...FULL, 'Current state': 'THEIR STATE', Bottlenecks: 'THEIR BOTTLENECK' });
+  T.finishIteration(dir, 'I002');           // the other session finishes first
+  T.create(dir, 'iteration', 'Theirs again', { parallel: true });   // and opens another, still empty
+  T.finishIteration(dir, 'I001');
+  // timestamps have one-second resolution; give the spans real times: I001 10:00–11:00, I002 10:10–10:20, I003 10:30–
+  const times = { I001: ['10:00', '11:00'], I002: ['10:10', '10:20'], I003: ['10:30', null] };
+  for (const f of fs.readdirSync(path.join(dir, 'iterations'))) {
+    const [a, b] = times[f.slice(0, 4)];
+    const p = path.join(dir, 'iterations', f);
+    let t = fs.readFileSync(p, 'utf8').replace(/^started: .*$/m, `started: 2026-01-01T${a}:00+01:00`);
+    if (b) t = t.replace(/^finished: .*$/m, `finished: 2026-01-01T${b}:00+01:00`);
+    fs.writeFileSync(p, t);
+  }
+  // I003 was opened after I002 finished, so only I001 was open alongside it
+  let text = fs.readFileSync(T.report(dir, { from: 'I001' }), 'utf8');
+  assert.match(text, /^source_iteration: I001$/m);
+  assert.match(text, /^in_progress: I003$/m);
+  assert.match(text, /## Current state \(from I001\)\nMY STATE/);
+  assert.match(text, /## Bottlenecks \(from I001\)\nMY BOTTLENECK/);
+  assert.doesNotMatch(text, /THEIR STATE|THEIR BOTTLENECK/);
+  assert.match(text, /## Other iterations in progress\n- I003 · Theirs again \(parallel with I001\), started [^\n]+\n  - Goal: not written yet/);
+  assert.match(text, /## Ran alongside I001\n- I002 · Theirs · done \(parallel with I001\)/);
+  assert.match(text, /The compiled sections come from I001/);
+  text = fs.readFileSync(T.report(dir), 'utf8');
+  assert.match(text, /^source_iteration: I002$/m, 'without --from: the latest finished iteration, not the empty open I003');
+  assert.match(text, /## Current state \(from I002\)\nTHEIR STATE/);
+  assert.throws(() => T.report(dir, { from: 'D001' }), /D001 is not an iteration/);
+});
+
+test('report: a lone iteration has nothing alongside it', () => {
+  const { dir } = fresh();
+  const f = T.create(dir, 'iteration', 'Only');
+  fill(f, FULL); T.finishIteration(dir, 'I001');
+  const text = fs.readFileSync(T.report(dir), 'utf8');
+  assert.match(text, /## Other iterations in progress\nNone\./);
+  assert.match(text, /## Ran alongside I001\nNothing: no other iteration overlapped it in time\./);
+});
+
+test('CLI: report --from', () => {
+  const { root, dir } = fresh();
+  const f = T.create(dir, 'iteration', 'A'); fill(f, FULL);
+  const cli = path.join(ROOT, 'scripts', 'tracking.mjs');
+  const r = spawnSync('node', [cli, 'report', '--from', 'I001'], { cwd: root, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(fs.readFileSync(r.stdout.trim(), 'utf8'), /^source_iteration: I001$/m);
+});
+
+test('report: a sequential handover in the same second is not "alongside"', () => {
+  const { dir } = fresh();
+  const a = T.create(dir, 'iteration', 'First'); fill(a, FULL); T.finishIteration(dir, 'I001');
+  const b = T.create(dir, 'iteration', 'Second'); fill(b, FULL); T.finishIteration(dir, 'I002');
+  fs.writeFileSync(a, fs.readFileSync(a, 'utf8').replace(/^started: .*$/m, 'started: 2026-01-01T10:00:00+01:00').replace(/^finished: .*$/m, 'finished: 2026-01-01T11:00:00+01:00'));
+  fs.writeFileSync(b, fs.readFileSync(b, 'utf8').replace(/^started: .*$/m, 'started: 2026-01-01T11:00:00+01:00').replace(/^finished: .*$/m, 'finished: 2026-01-01T12:00:00+01:00'));
+  assert.match(fs.readFileSync(T.report(dir), 'utf8'), /## Ran alongside I002\nNothing: no other iteration overlapped it in time\./);
 });

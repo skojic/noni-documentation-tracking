@@ -38,6 +38,7 @@ The record does not describe code (the code does that); it says **why** code is 
 
 ### 0. Resume (start of every session in a project with a record)
 1. Run `T status` and read the newest `state-report-*.md`, the in-progress iteration, and the existing documents the baseline names (handover notes, changelog, specs).
+   An in-progress iteration you did not open in this session may be another session's or agent's work happening right now. Do not write steps into it or finish it. Ask the human whether it is abandoned; if it is live, open your own with `--parallel` (mode 2).
 2. If `status` says `schema: 1`, tell the human the record can be upgraded (mode 6) and do it when they agree.
 3. If `status` says the newest report is older than the latest record change, say so; write a new report at the end of the session.
 4. Tell the human, in two or three lines, where the build stands and what waits on them (proposed decisions, unanswered challenge points, open proposals).
@@ -55,7 +56,7 @@ Done when the human has that summary before any new work starts.
 Done when `T check` passes, the agent instructions point to `documentation/`, the baseline names every existing source of decisions and specs, and each of those has a proposed or decided role.
 
 ### 2. Record (every iteration and every finished step)
-1. At the start of a piece of work: `T new iteration "<what it delivers>"`, then write its Goal. `T new` refuses while another iteration is in progress: finish that one first (or abandon it, written in its Current state); `--parallel` only for genuinely parallel work.
+1. At the start of a piece of work: `T new iteration "<what it delivers>"`, then write its Goal. `T new` refuses while another iteration is in progress: finish that one first (or abandon it, written in its Current state). If it is another session's live work, `T new iteration "<title>" --parallel`: the new iteration records `parallel_with: <their id>`, `check` accepts both, and each session writes only into its own iteration. While another session works in the same record, re-read a shared file (risks, proposals, code map, handover notes) right before editing it.
 2. After each finished step: `T step I00N "what was done · result"` (it adds the line with the real time), and update Current state.
 3. As they appear: new risks with `T risk add "<risk>" --owner <who> --likelihood <l> --impact <i>`; changed risks with `T risk set`; proposals that should outlive the iteration with `T proposal add "<proposal>" --from I00N` (close them with `T proposal set`); choices with mode 3; challenges and bottlenecks into their sections.
 4. When the iteration changed a module, update its row in `code-map.md` (if the project has one).
@@ -82,8 +83,8 @@ You are now the build's sharpest reviewer: argue against what was made, honestly
 Done when every point has evidence and a recommendation, every answered point carries the human's words, and `T check` passes. Unanswered points stay open and appear in the state report.
 
 ### 5. State report (after a challenge, at the end of a session, or when asked)
-1. `T report`. It writes `documentation/state-report-<date>-<hhmm>.md` with the decisions, open risks, open proposals, unanswered points, iterations, current state, bottlenecks, proposals and record health compiled from the files.
-2. Fill the two `<!-- fill -->` sections, Summary and Next steps, using only facts that appear in the report. Each next step names the id it comes from.
+1. `T report --from <your iteration>`. It writes `documentation/state-report-<date>-<hhmm>.md` with the decisions, open risks, open proposals, unanswered points, iterations and record health compiled from the files; Current state, Bottlenecks and Proposals come from the `--from` iteration (without `--from`: the latest finished one). Other open iterations and those that ran alongside yours are listed in their own sections, so another session's work is never reported as yours.
+2. Fill the two `<!-- fill -->` sections, Summary and Next steps, using only facts that appear in the report. Describe iterations in "Other iterations in progress" and "Ran alongside" as what they are (for example another session's work), not as yours. Each next step names the id it comes from.
 3. `T check`, and give the human the report's path and its Summary.
 
 Done when `T check` passes and the human has the path.

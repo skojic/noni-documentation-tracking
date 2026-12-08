@@ -262,16 +262,16 @@ export function upgrade(dir) {
 export function create(dir, kind, title, { parallel = false } = {}) {
   if (!KINDS[kind]) throw new Error(`unknown kind "${kind}" (iteration, decision, challenge)`);
   if (!title) throw new Error('a title is required');
-  if (kind === 'iteration' && !parallel) {
-    const open = listKind(dir, 'iteration').filter((d) => d.fm.status === 'in-progress');
-    if (open.length) throw new Error(`${open.map((d) => d.fm.id).join(', ')} is still in progress; finish it first (or pass --parallel)`);
-  }
+  const open = kind === 'iteration' ? listKind(dir, 'iteration').filter((d) => d.fm.status === 'in-progress') : [];
+  if (open.length && !parallel) throw new Error(`${open.map((d) => d.fm.id).join(', ')} is still in progress; finish it first, or pass --parallel if it is another session's work running alongside yours`);
   const id = nextId(dir, kind);
   const ts = now();
   const [sub] = KINDS[kind];
   const dated = kind === 'decision' ? '' : `-${day(ts)}`;
   const file = path.join(dir, sub, `${id}${dated}-${slugify(title)}.md`);
-  const text = template(`${kind}.md`).replaceAll('{{id}}', id).replaceAll('{{title}}', title).replaceAll('{{ts}}', ts);
+  let text = template(`${kind}.md`).replaceAll('{{id}}', id).replaceAll('{{title}}', title).replaceAll('{{ts}}', ts);
+  // A parallel iteration names the ones it runs alongside, so check, status and report can tell them apart.
+  if (open.length) text = setFrontmatter(text, { parallel_with: open.map((d) => d.fm.id).join(', ') });
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text);
   return file;
@@ -462,7 +462,13 @@ export function check(dir, source = 'cli') {
   };
   for (const p of proposals) refCheck(`proposals.md ${p.ID}`, `${p.From} ${p.Note}`);
   const inProgress = all.iteration.filter((d) => d.fm.status === 'in-progress');
-  if (inProgress.length > 1) add('iterations', `${inProgress.length} iterations in progress (${inProgress.map((d) => d.fm.id).join(', ')}); finish one`);
+  const undeclared = inProgress.filter((d) => !d.fm.parallel_with);
+  if (undeclared.length > 1) add('iterations', `${undeclared.length} iterations in progress without a parallel_with line (${undeclared.map((d) => d.fm.id).join(', ')}); finish one, or open the second with --parallel`);
+  for (const d of all.iteration.filter((x) => x.fm.parallel_with)) {
+    for (const ref of d.fm.parallel_with.split(/[\s,]+/).filter(Boolean)) {
+      if (!all.iteration.some((x) => x.fm.id === ref)) add(`iterations/${d.name}`, `parallel_with names ${ref}, which is not an iteration`);
+    }
+  }
   for (const d of all.iteration) {
     const where = `iterations/${d.name}`;
     if (!['in-progress', 'done'].includes(d.fm.status)) add(where, `status "${d.fm.status}" is not in-progress or done`);
@@ -569,7 +575,15 @@ function health(dir) {
 }
 
 // ---------- report ----------
-export function report(dir) {
+const parallelOf = (d) => (d.fm.parallel_with ? ` (parallel with ${d.fm.parallel_with})` : '');
+// Iterations whose time span overlaps the source iteration's span: work that ran alongside it.
+function overlapping(its, src) {
+  if (!src) return [];
+  const end = (d) => Date.parse(d.fm.finished || '') || Date.now();
+  return its.filter((d) => d !== src && Date.parse(d.fm.started) < end(src) && end(d) > Date.parse(src.fm.started));
+}
+
+export function report(dir, { from = '' } = {}) {
   const ts = now();
   const its = listKind(dir, 'iteration');
   const decs = listKind(dir, 'decision');
@@ -577,7 +591,13 @@ export function report(dir) {
   const risks = parseRisks(readIf(path.join(dir, 'risks.md')));
   const proposals = parseProposals(readIf(path.join(dir, 'proposals.md'))).filter((p) => p.Status === 'open');
   const latest = its[its.length - 1];
-  const latestDone = [...its].reverse().find((d) => d.fm.status === 'done');
+  let src;
+  if (from) {
+    src = its.find((d) => d.fm.id === from);
+    if (!src) throw new Error(`${from} is not an iteration`);
+  } else src = [...its].reverse().find((d) => d.fm.status === 'done') || latest;
+  const others = its.filter((d) => d.fm.status === 'in-progress' && d !== src);
+  const alongside = overlapping(its, src).filter((d) => !others.includes(d));
   const sec = (d, s) => (d ? stripComments(d.sections[s]) || '_empty_' : '_no iteration yet_');
   const awaiting = decs.filter((d) => d.fm.status === 'proposed');
   const openRisks = risks.filter((r) => r.Status === 'open');
@@ -586,7 +606,9 @@ export function report(dir) {
   const out = [
     '---',
     `generated: ${ts}`,
+    `source_iteration: ${src ? src.fm.id : 'none'}`,
     `latest_iteration: ${latest ? latest.fm.id : 'none'}`,
+    `in_progress: ${its.filter((d) => d.fm.status === 'in-progress').map((d) => d.fm.id).join(', ') || 'none'}`,
     `decisions: ${decs.length} (${awaiting.length} awaiting a human)`,
     `open_risks: ${openRisks.length}`,
     `open_proposals: ${proposals.length}`,
@@ -595,10 +617,16 @@ export function report(dir) {
     `# State report · ${day(ts)} ${ts.slice(11, 16)}`,
     '',
     '## Summary',
-    '<!-- fill: 3–6 sentences. Where the build stands, what changed since the last report, what needs the human. Only facts that appear in the sections below. -->',
+    `<!-- fill: 3–6 sentences. Where the build stands, what changed since the last report, what needs the human. Only facts that appear in the sections below. The compiled sections come from ${src ? src.fm.id : 'no iteration'}; describe other iterations only as what they are (for example another session's work). -->`,
     '',
-    `## Current state (from ${latest ? latest.fm.id : '—'})`,
-    sec(latest, 'Current state'),
+    `## Current state (from ${src ? src.fm.id : '—'})`,
+    sec(src, 'Current state'),
+    '',
+    '## Other iterations in progress',
+    others.length ? others.map((d) => `- ${d.fm.id} · ${d.fm.title}${parallelOf(d)}, started ${d.fm.started}\n  - Goal: ${stripComments(d.sections['Goal']) || 'not written yet'}`).join('\n') : 'None.',
+    '',
+    `## Ran alongside ${src ? src.fm.id : '—'}`,
+    alongside.length ? alongside.map((d) => `- ${d.fm.id} · ${d.fm.title} · ${d.fm.status}${parallelOf(d)} · ${d.fm.started}${d.fm.finished ? ' → ' + d.fm.finished : ''}`).join('\n') : 'Nothing: no other iteration overlapped it in time.',
     '',
     '## Awaiting a human decision',
     awaiting.length ? awaiting.map((d) => `- ${d.fm.id} · ${d.fm.title} (proposed ${d.fm.proposed})`).join('\n') : 'Nothing.',
@@ -615,11 +643,11 @@ export function report(dir) {
     '## Open proposals',
     proposals.length ? ['| ID | Proposal | From | Opened |', '|---|---|---|---|', ...proposals.map((p) => `| ${p.ID} | ${cell(p.Proposal)} | ${cell(p.From || '—')} | ${p.Opened} |`)].join('\n') : 'None open.',
     '',
-    `## Bottlenecks (from ${latestDone ? latestDone.fm.id : '—'})`,
-    sec(latestDone, 'Bottlenecks'),
+    `## Bottlenecks (from ${src ? src.fm.id : '—'})`,
+    sec(src, 'Bottlenecks'),
     '',
-    `## Proposals for improvement (from ${latestDone ? latestDone.fm.id : '—'})`,
-    sec(latestDone, 'Proposals for improvement'),
+    `## Proposals for improvement (from ${src ? src.fm.id : '—'})`,
+    sec(src, 'Proposals for improvement'),
     '',
     '## Record health',
     `- Steps: ${h.live} recorded live, ${h.reconstructed} reconstructed${h.share === null ? '' : ` (${Math.round(h.share * 100)}% reconstructed)`}; ${h.shared} live steps share a timestamp with another step.`,
@@ -627,7 +655,7 @@ export function report(dir) {
     `- Decisions decided less than a minute after they were proposed, not marked as recorded after: ${h.fast.length ? h.fast.join(', ') : 'none'}.`,
     '',
     '## Iterations',
-    its.length ? its.map((d) => `- ${d.fm.id} · ${d.fm.title} · ${d.fm.status} · ${d.fm.started}${d.fm.finished ? ' → ' + d.fm.finished : ''}`).join('\n') : 'None.',
+    its.length ? its.map((d) => `- ${d.fm.id} · ${d.fm.title} · ${d.fm.status}${parallelOf(d)} · ${d.fm.started}${d.fm.finished ? ' → ' + d.fm.finished : ''}`).join('\n') : 'None.',
     '',
     '## Next steps',
     '<!-- fill: the next 1–5 steps, each tied to an iteration, decision, risk, proposal or challenge id above. -->',
@@ -662,7 +690,8 @@ export function status(dir) {
   if (reports.length && newestRecordChange(dir) > fs.statSync(path.join(dir, reports.at(-1))).mtimeMs) latest += ' (older than the latest record change; run report)';
   lines.push(latest);
   const ip = its.filter((d) => d.fm.status === 'in-progress');
-  lines.push(`in progress: ${ip.length ? ip.map((d) => `${d.fm.id} ${d.fm.title}`).join('; ') : 'none'}`);
+  lines.push(`in progress: ${ip.length ? ip.map((d) => `${d.fm.id} ${d.fm.title}${parallelOf(d)}`).join('; ') : 'none'}`);
+  if (ip.length > 1) lines.push('  more than one iteration is open: record only into the one you opened; report with --from <yours>');
   const awaiting = listKind(dir, 'decision').filter((d) => d.fm.status === 'proposed');
   lines.push(`awaiting a human decision: ${awaiting.length ? awaiting.map((d) => `${d.fm.id} ${d.fm.title}`).join('; ') : 'none'}`);
   const unanswered = listKind(dir, 'challenge').flatMap((d) => parsePoints(d.sections['Points']).filter((p) => !p.fields.Outcome).map((p) => p.id));
@@ -738,6 +767,8 @@ const USAGE = `usage: node tracking.mjs <command> [--dir documentation]
   upgrade                               move a v0.1 record to the current schema; history is not rewritten
   status                                where the record stands (read first in a new session)
   new iteration|decision|challenge "Title" [--parallel]   new file from the template; prints its path
+                                        --parallel: another iteration (another session's) is open; the new
+                                        one records parallel_with: <its id>
   new codemap                           draft documentation/code-map.md from the project's top level
   step I00N "what was done · result"     append a step line with the real time
   finish I00N                           mark an iteration done, with the finished timestamp
@@ -749,7 +780,8 @@ const USAGE = `usage: node tracking.mjs <command> [--dir documentation]
   risk set R00N open|mitigated|accepted|closed [--note N]
   proposal add "text" [--from I00N] [--note N]
   proposal set P00N open|adopted|done|rejected [--note N]
-  report                                write state-report-<date>-<hhmm>.md
+  report [--from I00N]                  write state-report-<date>-<hhmm>.md; its iteration sections come from
+                                        I00N (default: the latest finished iteration)
   check                                 exit 0 pass, 1 fail (problems listed), 2 cannot evaluate
   metrics                               counts for measuring the record (JSON)
 Values may also be written --quote=<text>.`;
@@ -781,7 +813,7 @@ if (process.argv[1] && isMain()) {
         else if (a === 'set') console.log(proposalSet(dir, b, c, opt.note));
         else throw new Error('proposal add|set');
         break;
-      case 'report': console.log(report(dir)); break;
+      case 'report': console.log(report(dir, { from: opt.from || '' })); break;
       case 'check': {
         const r = check(dir);
         console.log(r.code === 0 ? 'PASS' : r.code === 1 ? `FAIL (${r.problems.length})` : 'CANNOT EVALUATE');
