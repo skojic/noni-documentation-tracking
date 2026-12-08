@@ -6,7 +6,7 @@ An agent skill (Agent Skills format, `SKILL.md`) that keeps a project's build re
 - **Claude Code:** link or copy this folder to `~/.claude/skills/noni-documentation-tracking` (all projects) or `<project>/.claude/skills/`.
 - **Other agents that read Agent Skills:** copy the folder into that tool's skills directory. The folder name must stay `noni-documentation-tracking`.
 - **Agents without skill support:** add to the project's `AGENTS.md`: "Keep the build record with `<path>/noni-documentation-tracking/SKILL.md`; read it at the start of every session."
-- **Optional, Claude Code:** `adapters/claude-code/stop-hook.mjs` keeps a session from ending while the record fails its check or lags behind changed files. It acts only where `documentation/README.md` carries the skill's marker; other `documentation/` folders are left alone. Without git it compares file times. Register it as a `Stop` hook:
+- **Optional, Claude Code:** `adapters/claude-code/stop-hook.mjs` keeps a session from ending while the record fails its check or lags behind changed files; when files changed and no iteration is in progress, it asks for one to be opened first. It acts only where `documentation/README.md` carries the skill's marker; other `documentation/` folders are left alone. Without git it compares file times. Register it as a `Stop` hook:
   `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"node /absolute/path/to/noni-documentation-tracking/adapters/claude-code/stop-hook.mjs"}]}]}}`
 
 ## Upgrading a v0.1 record

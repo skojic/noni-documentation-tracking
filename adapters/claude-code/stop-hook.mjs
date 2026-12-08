@@ -2,7 +2,8 @@
 // Claude Code Stop hook for noni-documentation-tracking.
 // In a project whose documentation/ is a noni-documentation-tracking record (its README carries
 // the skill's marker) it keeps the session from ending while
-// (a) `tracking.mjs check` fails, or (b) files changed after the newest documentation file.
+// (a) `tracking.mjs check` fails, or (b) files changed after the newest documentation file; when no
+// iteration is in progress it asks for one to be opened, since a step has nowhere to go.
 // Change detection uses git when the project has it, and file times otherwise (code-map.md paths
 // if present, else the whole project minus hidden, dependency and build folders).
 // Any other documentation/ folder is left alone. Returns early when stop_hook_active is set,
@@ -11,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { check, recordInfo, walkProject, parseCodeMap } from '../../scripts/tracking.mjs';
+import { check, recordInfo, walkProject, parseCodeMap, openIterations, isIgnoredPath } from '../../scripts/tracking.mjs';
 
 const chunks = [];
 for await (const c of process.stdin) chunks.push(c);
@@ -45,10 +46,16 @@ try {
   // Not a git repository: compare file times instead of skipping the freshness check.
   how = ' (no git: compared file times)';
   const mapFile = path.join(dir, 'code-map.md');
-  const mapped = fs.existsSync(mapFile) ? parseCodeMap(fs.readFileSync(mapFile, 'utf8')).map((r) => r.Path).filter(Boolean) : [];
+  const mapped = fs.existsSync(mapFile) ? parseCodeMap(fs.readFileSync(mapFile, 'utf8')).map((r) => r.Path).filter((p) => p && !isIgnoredPath(p)) : [];
   walkProject(root, dir, (file, st) => { if (st.mtimeMs > newestDoc) changed.push(path.relative(root, file)); }, mapped.length ? mapped : ['.']);
 }
-if (changed.length) reasons.push(`${changed.length} file(s) changed after the last record update${how} (${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ', ...' : ''}): record the step in the current iteration`);
+if (changed.length) {
+  const open = openIterations(dir);
+  const files = `${changed.length} file(s) changed after the last record update${how} (${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ', ...' : ''})`;
+  reasons.push(open.length
+    ? `${files}: record the step in your iteration (in progress: ${open.join(', ')})`
+    : `${files}, and no iteration is in progress: open one (tracking.mjs new iteration "<what it delivers>"), write its Goal, then record the step`);
+}
 
 if (!reasons.length) process.exit(0);
 const skill = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');

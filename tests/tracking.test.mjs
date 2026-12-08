@@ -355,7 +355,7 @@ test('C002-4: Affects, Evidence paths, code map and code markers are checked aga
   fs.rmSync(path.join(root, 'src', 'other.ts'));
   T.codemap(dir);
   let cm = fs.readFileSync(path.join(dir, 'code-map.md'), 'utf8');
-  assert.match(cm, /\| `src\/` \|/);
+  assert.match(cm, /\| `src\/` \|/, 'a folder with one module stays one row');
   assert.doesNotMatch(cm, /`documentation\//, 'the record is not a row');
   assert.ok(T.check(dir).problems.some((x) => x.includes('code-map.md src/: no purpose')));
   fs.writeFileSync(path.join(dir, 'code-map.md'), cm.replace('| `src/` |  |  |', '| `src/` | Payment client | D001 |') + '| `lib/` | Gone | D404 |  |  |\n');
@@ -493,4 +493,61 @@ test('report: a sequential handover in the same second is not "alongside"', () =
   fs.writeFileSync(a, fs.readFileSync(a, 'utf8').replace(/^started: .*$/m, 'started: 2026-01-01T10:00:00+01:00').replace(/^finished: .*$/m, 'finished: 2026-01-01T11:00:00+01:00'));
   fs.writeFileSync(b, fs.readFileSync(b, 'utf8').replace(/^started: .*$/m, 'started: 2026-01-01T11:00:00+01:00').replace(/^finished: .*$/m, 'finished: 2026-01-01T12:00:00+01:00'));
   assert.match(fs.readFileSync(T.report(dir), 'utf8'), /## Ran alongside I002\nNothing: no other iteration overlapped it in time\./);
+});
+
+// ---------- P003: module-level code map draft ----------
+
+test('P003: codemap splits source folders into modules, keeps test and asset folders whole, skips build output', () => {
+  const { root, dir } = fresh();
+  const w = (rel, text = 'x\n') => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };
+  w('bot/app/pkg/__init__.py'); w('bot/app/pkg/runner.py'); w('bot/app/main.py'); w('bot/app/pkg/images/a.png');
+  w('bot/config.toml'); w('tests/unit/test_a.py'); w('tests/unit/run_all.py'); w('tests/mock.py');
+  w('kit/readme.txt'); w('probe/sub/one.ps1'); w('probe/notes.txt'); w('dist/bot/app.py'); w('bot/build/gen.py'); w('README.md');
+  T.codemap(dir);
+  const rows = [...fs.readFileSync(path.join(dir, 'code-map.md'), 'utf8').matchAll(/^\| `([^`]+)` \|/gm)].map((m) => m[1]);
+  assert.deepEqual(rows, ['bot/app/pkg/images/', 'bot/app/pkg/__init__.py', 'bot/app/pkg/runner.py', 'bot/app/main.py',
+    'kit/', 'probe/', 'tests/unit/', 'tests/mock.py', 'README.md']);
+  fs.rmSync(path.join(dir, 'code-map.md'));
+  T.codemap(dir, { top: true });
+  const top = [...fs.readFileSync(path.join(dir, 'code-map.md'), 'utf8').matchAll(/^\| `([^`]+)` \|/gm)].map((m) => m[1]);
+  assert.deepEqual(top, ['bot/', 'kit/', 'probe/', 'tests/', 'README.md']);
+});
+
+test('P003: a folder with more than 40 modules is listed by source folder', () => {
+  const { root, dir } = fresh();
+  for (let i = 0; i < 41; i++) { fs.mkdirSync(path.join(root, 'src', `m${i % 2}`), { recursive: true }); fs.writeFileSync(path.join(root, 'src', `m${i % 2}`, `f${i}.ts`), ''); }
+  fs.writeFileSync(path.join(root, 'src', 'index.ts'), '');
+  T.codemap(dir);
+  const rows = [...fs.readFileSync(path.join(dir, 'code-map.md'), 'utf8').matchAll(/^\| `([^`]+)` \|/gm)].map((m) => m[1]);
+  assert.deepEqual(rows, ['src/', 'src/m0/', 'src/m1/']);
+});
+
+test('P003: check flags a code-map row in a build or dependency folder', () => {
+  const { root, dir } = fresh();
+  fs.mkdirSync(path.join(root, 'dist'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'code-map.md'), '# Code map\n\n| Path | Purpose | Decisions | Tests | Last iteration |\n|---|---|---|---|---|\n| `dist/` | Build output |  |  |  |\n');
+  assert.ok(T.check(dir).problems.some((p) => p.includes('code-map.md dist/: is a build or dependency folder')));
+  assert.equal(T.isIgnoredPath('a/node_modules/b.js'), true);
+  assert.equal(T.isIgnoredPath('src/distance.ts'), false);
+});
+
+// ---------- P001: the hook asks for an iteration when none is open ----------
+
+test('P001: hook blocks with "no iteration is in progress" when files changed and none is open', () => {
+  const { root, dir } = fresh();
+  const hook = path.join(ROOT, 'adapters', 'claude-code', 'stop-hook.mjs');
+  const run = () => spawnSync('node', [hook], { input: JSON.stringify({ cwd: root }), encoding: 'utf8' });
+  const past = new Date(Date.now() - 60000);
+  for (const f of fs.readdirSync(dir, { recursive: true })) { const p = path.join(dir, f); if (p.endsWith('.md')) fs.utimesSync(p, past, past); }
+  fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'src', 'new.ts'), '');
+  let out = JSON.parse(run().stdout);
+  assert.equal(out.decision, 'block');
+  assert.match(out.reason, /no iteration is in progress: open one/);
+  const it = T.create(dir, 'iteration', 'Work');
+  fs.utimesSync(it, past, past);
+  for (const f of fs.readdirSync(dir, { recursive: true })) { const p = path.join(dir, f); if (p.endsWith('.md')) fs.utimesSync(p, past, past); }
+  fs.writeFileSync(path.join(root, 'src', 'new.ts'), 'changed');
+  out = JSON.parse(run().stdout);
+  assert.match(out.reason, /record the step in your iteration \(in progress: I001\)/);
 });

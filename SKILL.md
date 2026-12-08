@@ -4,7 +4,7 @@ description: Keeps a project's build record in documentation/ while it is built,
 license: MIT. Copyright (c) 2026 Srdjan Kojic. See LICENSE.
 compatibility: Needs Node 18+ to run scripts/tracking.mjs. Works in any agent that can read files and run shell commands. Works with or without git.
 metadata:
-  version: "0.3.0"
+  version: "0.4.0"
   author: "Srdjan Kojic"
   credit: "Made with love by Srdjan Kojic via nonisoft (https://noni-soft.com), free for everybody to use."
 ---
@@ -32,7 +32,7 @@ You keep the **record** of the build: every iteration, step, decision, risk, cha
 The record does not describe code (the code does that); it says **why** code is the way it is and **where** a decision landed.
 - **Affects.** An accepted decision lists the paths it changes under `## Affects` (`- path`; a deleted path is marked `(removed)`; or `none: <reason>`). `check` fails on a path that does not exist.
 - **Markers.** At the non-obvious spot in the code, write a comment `decision: D00N` (any language's comment syntax). `check` scans the project (skipping hidden, dependency and build folders) and fails on a marker naming a decision that does not exist. Text inside string literals counts too; build such strings in pieces.
-- **Code map.** `documentation/code-map.md` (optional, drafted by `T new codemap`): one row per module or top-level folder with its purpose in one line, the decisions that shaped it, where it is tested, and the last iteration that changed it. Keep it short; update the row when an iteration changes the module. `check` fails on missing paths, empty purposes and unknown ids. Without git, the Stop hook uses its paths to spot unrecorded changes.
+- **Code map.** `documentation/code-map.md` (optional, drafted by `T new codemap`; `check` refuses rows inside build or dependency folders such as `dist/`): one row per module or top-level folder with its purpose in one line, the decisions that shaped it, where it is tested, and the last iteration that changed it. Keep it short; update the row when an iteration changes the module. `check` fails on missing paths, empty purposes and unknown ids. Without git, the Stop hook uses its paths to spot unrecorded changes.
 
 ## Modes
 
@@ -48,7 +48,7 @@ Done when the human has that summary before any new work starts.
 ### 1. Init (first use in a project)
 1. Run `T init`.
 2. Run `T new iteration "Baseline"` and fill it from what exists: read the README, the agent instructions (AGENTS.md, CLAUDE.md or similar), existing specs and decision lists, and `git log` if there is one. Point to existing documents by path rather than copying them. Steps: "none: baseline of an existing project" if nothing was built in this iteration.
-3. Run `T new codemap` and fill Purpose for each row; drop rows that do not matter and split folders that hold several modules.
+3. Run `T new codemap` and fill Purpose for each row. The draft has one row per source module, one per folder that holds at most one module or none (assets, test subfolders), and never lists build or dependency folders; `--top` drafts one row per top-level entry instead. Drop rows that do not matter, merge modules that belong together, and add the non-code files that matter (config, operator instructions).
 4. For each existing document that records state or decisions (handover notes, changelog, decision lists), propose one decision (mode 3) on its role from now on: kept with a stated role that does not overlap the record (for example "CHANGELOG: what shipped in each version"), frozen as history, or reduced to a pointer to `documentation/`.
 5. Add one line to the project's agent instructions (`AGENTS.md`; create it if the project has none), where sessions read first: "Build record: `documentation/` (newest `state-report-*.md` first), kept with the noni-documentation-tracking skill; every session reads it first and records its work there; it takes priority over any other way of recording decisions."
 6. Run `T finish I001`, then `T check`.

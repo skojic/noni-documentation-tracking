@@ -22,6 +22,11 @@ const OUTCOMES = ['change', 'keep', 'defer'];
 const KINDS = { iteration: ['iterations', 'I'], decision: ['decisions', 'D'], challenge: ['challenges', 'C'] };
 // Folders never scanned for code markers or changed files.
 const IGNORE_DIRS = new Set(['node_modules', 'dist', 'build', 'out', 'coverage', 'vendor', 'target', 'venv', '__pycache__', 'test-results', 'playwright-report']);
+// True when a project path runs through a dependency or build-output folder (dist/, build/, node_modules/ ...).
+export const isIgnoredPath = (p) => p.split(/[\\/]/).filter(Boolean).some((seg) => IGNORE_DIRS.has(seg));
+const SOURCE_EXT = new Set(['.py', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.go', '.rs', '.java', '.kt', '.rb', '.php', '.cs', '.swift', '.c', '.h', '.cpp', '.hpp', '.sh', '.ps1', '.vue', '.svelte']);
+const TEST_DIR = /^(tests?|__tests__|specs?)$/i;
+const MAX_ROWS_PER_TOP = 40;
 const MAX_SCAN_FILES = 20000;
 const MAX_SCAN_BYTES = 512 * 1024;
 
@@ -277,17 +282,53 @@ export function create(dir, kind, title, { parallel = false } = {}) {
   return file;
 }
 
-// Drafts documentation/code-map.md with one row per top-level entry of the project.
-export function codemap(dir) {
+// Drafts documentation/code-map.md. Top-level files get a row each. A top-level folder that holds source
+// files is split: one row per source module, one per folder inside a test folder, one per folder with
+// at most one source file; a folder that would give more than MAX_ROWS_PER_TOP rows gets one row per source folder
+// instead. With { top: true }, one row per top-level entry (the 0.2 behaviour). Build and dependency
+// folders are never listed: the no-git hook would walk them.
+export function codemap(dir, { top = false } = {}) {
   const file = path.join(dir, 'code-map.md');
   if (fs.existsSync(file)) throw new Error(`${file} already exists`);
   const root = path.dirname(path.resolve(dir));
-  const rows = fs.readdirSync(root, { withFileTypes: true })
-    .filter((e) => !e.name.startsWith('.') && !(e.isDirectory() && IGNORE_DIRS.has(e.name)) && path.join(root, e.name) !== path.resolve(dir))
-    .sort((a, b) => (b.isDirectory() - a.isDirectory()) || a.name.localeCompare(b.name))
-    .map((e) => `| \`${e.name}${e.isDirectory() ? '/' : ''}\` |  |  |  |  |`);
-  fs.writeFileSync(file, template('code-map.md').replace('{{rows}}', rows.join('\n')));
+  const record = path.resolve(dir);
+  const entries = (d) => fs.readdirSync(d, { withFileTypes: true })
+    .filter((e) => !e.name.startsWith('.') && !(e.isDirectory() && IGNORE_DIRS.has(e.name)) && path.join(d, e.name) !== record)
+    .sort((a, b) => (b.isDirectory() - a.isDirectory()) || a.name.localeCompare(b.name));
+  const rel = (p) => path.relative(root, p).split(path.sep).join('/');
+  const isSource = (name) => SOURCE_EXT.has(path.extname(name).toLowerCase());
+  const countSource = (d, depth = 0) => (depth < 6 ? entries(d).reduce((n, e) => n + (e.isDirectory() ? countSource(path.join(d, e.name), depth + 1) : isSource(e.name) ? 1 : 0), 0) : 0);
+  const hasSource = (d) => countSource(d) > 0;
+  const modules = (d, inTest = false) => {
+    const rows = [];
+    for (const e of entries(d)) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) {
+        if (inTest || countSource(p) <= 1) rows.push(`${rel(p)}/`);
+        else rows.push(...modules(p, TEST_DIR.test(e.name)));
+      } else if (isSource(e.name)) rows.push(rel(p));
+    }
+    return rows;
+  };
+  const sourceDirs = (d) => {
+    const own = entries(d).some((e) => e.isFile() && isSource(e.name)) ? [`${rel(d)}/`] : [];
+    return own.concat(...entries(d).filter((e) => e.isDirectory() && hasSource(path.join(d, e.name))).map((e) => sourceDirs(path.join(d, e.name))));
+  };
+  const paths = [];
+  for (const e of entries(root)) {
+    const p = path.join(root, e.name);
+    if (!e.isDirectory()) { paths.push(e.name); continue; }
+    if (top || countSource(p) <= 1) { paths.push(`${e.name}/`); continue; }
+    let rows = modules(p, TEST_DIR.test(e.name));
+    if (rows.length > MAX_ROWS_PER_TOP) rows = sourceDirs(p);
+    paths.push(...rows);
+  }
+  fs.writeFileSync(file, template('code-map.md').replace('{{rows}}', paths.map((x) => `| \`${x}\` |  |  |  |  |`).join('\n')));
   return file;
+}
+
+export function openIterations(dir) {
+  return listKind(dir, 'iteration').filter((d) => d.fm.status === 'in-progress').map((d) => d.fm.id);
 }
 
 export function step(dir, id, what) {
@@ -540,6 +581,7 @@ export function check(dir, source = 'cli') {
       const where = `code-map.md ${r.Path}`;
       if (!r.Path) continue;
       if (!exists(r.Path)) add(where, 'path does not exist');
+      if (isIgnoredPath(r.Path)) add(where, 'is a build or dependency folder; drop the row (without git the hook would walk it)');
       if (!r.Purpose) add(where, 'no purpose');
       refCheck(where, `${r.Decisions} ${r['Last iteration']}`);
     }
@@ -769,7 +811,9 @@ const USAGE = `usage: node tracking.mjs <command> [--dir documentation]
   new iteration|decision|challenge "Title" [--parallel]   new file from the template; prints its path
                                         --parallel: another iteration (another session's) is open; the new
                                         one records parallel_with: <its id>
-  new codemap                           draft documentation/code-map.md from the project's top level
+  new codemap [--top]                   draft documentation/code-map.md: one row per source module (folders
+                                        without source files and test subfolders as one row); --top: one row
+                                        per top-level entry
   step I00N "what was done · result"     append a step line with the real time
   finish I00N                           mark an iteration done, with the finished timestamp
   decide D00N accepted|rejected --by "Name" --quote "their words" [--after]
@@ -797,7 +841,7 @@ if (process.argv[1] && isMain()) {
       case 'init': { const made = init(dir); console.log(made.length ? made.map((f) => 'created ' + f).join('\n') : `${dir} already initialised`); break; }
       case 'upgrade': console.log(upgrade(dir)); break;
       case 'status': console.log(status(dir)); break;
-      case 'new': console.log(a === 'codemap' ? codemap(dir) : create(dir, a, b, { parallel: !!opt.parallel })); break;
+      case 'new': console.log(a === 'codemap' ? codemap(dir, { top: !!opt.top }) : create(dir, a, b, { parallel: !!opt.parallel })); break;
       case 'step': console.log(step(dir, a, b)); break;
       case 'finish': console.log(finishIteration(dir, a)); break;
       case 'decide': console.log(decide(dir, a, b, opt.by, opt.quote, { after: !!opt.after })); break;
