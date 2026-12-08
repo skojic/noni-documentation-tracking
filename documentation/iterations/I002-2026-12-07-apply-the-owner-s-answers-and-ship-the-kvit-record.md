@@ -1,14 +1,14 @@
 ---
 id: I002
 title: Apply the owner's answers and ship the kvit record
-status: in-progress
+status: done
 started: 2026-12-07T19:41:00+01:00
-finished:
+finished: 2026-12-08T02:59:43+01:00
 ---
 # I002 · Apply the owner's answers and ship the kvit record
 
 ## Goal
-<!-- fill: one or two sentences: what this iteration delivers and how we know it is done. -->
+Apply the owner's answers to D001, D002 and C001, and ship kvit's build record (PR #58). Done when the answers are applied, the kvit record is merged and production serves it. (Goal written afterwards, on 2026-12-08, from the Steps below.)
 
 ## Steps
 - reconstructed · D001, D002 accepted and C001-1..4 answered with the owner's words ("accept all recommended decisions for all the questions"); C001 outcomes keep, keep, defer (R003), change · recorded with decide/answer
@@ -27,22 +27,30 @@ finished:
 - 2026-12-07T20:36:08+01:00 · step now refuses an iteration that is done (a stray line was accepted on nonisoft I002); new test; node --test: pass 20, fail 0
 
 ## Current state
-<!-- fill: what works now, what does not, what is half-done. Facts a new session can act on. -->
+Written afterwards (2026-12-08, closing under C002-6) from the Steps; the work itself was done on 2026-12-07.
+- D001 applied (Stop hook in ~/.claude/settings.json), D002 applied (Build record section in ~/.claude/CLAUDE.md, Init adds the AGENTS.md pointer), D003 applied (public, MIT).
+- kvit's record merged as 7aedd00; `npm run smoke:prod` passed.
+- `step` command, step-time validation, the `reconstructed` marker, and refusing steps on done iterations are in; 20 tests pass.
+- Committed as 3fd9899, f6f95b0 and bce0e61. I003 (author credit, 6f64b4c) was started and finished while this iteration was still open.
 
 ## Decisions
-<!-- fill: ids of decisions made or proposed in this iteration (D00N), or "none: <reason>". -->
+D001, D002 (accepted, applied), D003 (accepted).
 
 ## Risks
-<!-- fill: ids of risks opened or changed (R00N), or "none: <reason>". -->
+R003 opened (C001-3 deferred).
 
 ## Challenges
-<!-- fill: what was hard or surprising, and what it cost. -->
+- Step times were typed by hand and two were later than the moment they were written; `check` did not validate step lines. That cost a new command, a validation rule and fixing 14 problems in two records.
+- Merging PR #58 was refused by the session's permission check (merge deploys to production) until the owner asked for the deploy.
 
 ## Bottlenecks
-<!-- fill: what slowed the work or will slow the next iteration (waits, slow tests, missing access, unclear requirements). -->
+- Waiting on GitHub Actions for PR #58 and on the owner's go-ahead to deploy.
+- This iteration stayed open for about 31 hours without its sections filled (C002-6).
 
 ## Proposals for improvement
-<!-- fill: concrete changes to the product or the way of working, each one actionable. -->
+- Refuse a new iteration while one is in progress (taken up as C002-6).
+- Measure the cost of keeping the record (R003).
 
 ## Evidence
-<!-- fill: commands run and their results, test runs, commits, files. Quote the line that proves it. -->
+- Steps above quote the results: `npm run smoke:prod` → 'production serves 7aedd00 and every check passed'; `node --test`: pass 20, fail 0.
+- `git log` in this repository: 3fd9899 'noni-documentation-tracking v0.1', f6f95b0 'Release under the MIT licence', bce0e61 'Refuse steps on finished iterations; drop a local path from the record'.

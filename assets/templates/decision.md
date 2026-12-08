@@ -26,5 +26,8 @@ decided_by:
 ## Human decision
 <!-- written by: tracking.mjs decide {{id}} accepted|rejected --by "Name" --quote "their words" -->
 
+## Affects
+<!-- fill when accepted: the code this decision changes, one path per line as "- path/to/file-or-folder" (mark a deleted path "(removed)"), or "none: <reason>". check verifies the paths exist. Mark the non-obvious spot in the code with a comment "decision: {{id}}". -->
+
 ## Consequences
 <!-- fill after the decision: what changes, what it rules out, when to revisit. -->

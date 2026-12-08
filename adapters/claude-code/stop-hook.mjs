@@ -1,14 +1,17 @@
 #!/usr/bin/env node
 // Claude Code Stop hook for noni-documentation-tracking.
-// In a project with a documentation/ folder it keeps the session from ending while
+// In a project whose documentation/ is a noni-documentation-tracking record (its README carries
+// the skill's marker) it keeps the session from ending while
 // (a) `tracking.mjs check` fails, or (b) files changed after the newest documentation file.
-// Projects without documentation/ are left alone. Returns early when stop_hook_active is set,
+// Change detection uses git when the project has it, and file times otherwise (code-map.md paths
+// if present, else the whole project minus hidden, dependency and build folders).
+// Any other documentation/ folder is left alone. Returns early when stop_hook_active is set,
 // so it asks once per stop and never loops.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { check } from '../../scripts/tracking.mjs';
+import { check, recordInfo, walkProject, parseCodeMap } from '../../scripts/tracking.mjs';
 
 const chunks = [];
 for await (const c of process.stdin) chunks.push(c);
@@ -18,7 +21,7 @@ if (input.stop_hook_active) process.exit(0);
 
 const root = input.cwd || process.cwd();
 const dir = path.join(root, 'documentation');
-if (!fs.existsSync(dir)) process.exit(0);
+if (!fs.existsSync(dir) || !recordInfo(dir)) process.exit(0);
 
 const reasons = [];
 const result = check(dir, 'hook');
@@ -30,13 +33,22 @@ const newestDoc = (() => {
   walk(dir);
   return t;
 })();
+
+let changed = [];
+let how = '';
 try {
-  const out = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: root, encoding: 'utf8' });
-  const changed = out.split('\n').filter(Boolean).map((l) => l.slice(3).replace(/^"|"$/g, '').split(' -> ').pop())
+  const out = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  changed = out.split('\n').filter(Boolean).map((l) => l.slice(3).replace(/^"|"$/g, '').split(' -> ').pop())
     .filter((f) => !f.startsWith('documentation/'))
     .filter((f) => { try { return fs.statSync(path.join(root, f)).mtimeMs > newestDoc; } catch { return false; } });
-  if (changed.length) reasons.push(`${changed.length} file(s) changed after the last record update (${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ', ...' : ''}): record the step in the current iteration`);
-} catch { /* not a git repository: skip the freshness check */ }
+} catch {
+  // Not a git repository: compare file times instead of skipping the freshness check.
+  how = ' (no git: compared file times)';
+  const mapFile = path.join(dir, 'code-map.md');
+  const mapped = fs.existsSync(mapFile) ? parseCodeMap(fs.readFileSync(mapFile, 'utf8')).map((r) => r.Path).filter(Boolean) : [];
+  walkProject(root, dir, (file, st) => { if (st.mtimeMs > newestDoc) changed.push(path.relative(root, file)); }, mapped.length ? mapped : ['.']);
+}
+if (changed.length) reasons.push(`${changed.length} file(s) changed after the last record update${how} (${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ', ...' : ''}): record the step in the current iteration`);
 
 if (!reasons.length) process.exit(0);
 const skill = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');

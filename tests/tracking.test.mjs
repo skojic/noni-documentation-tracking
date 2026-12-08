@@ -7,6 +7,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as T from '../scripts/tracking.mjs';
 
+const MARK = 'decision' + ':'; // built in pieces so this file does not itself carry code markers
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const fresh = () => { const p = fs.mkdtempSync(path.join(os.tmpdir(), 'ndt-')); const dir = path.join(p, 'documentation'); T.init(dir); return { root: p, dir }; };
 const fill = (file, sections) => {
@@ -50,7 +51,9 @@ test('a done iteration needs every section, and "none" needs a reason', () => {
 
 test('two iterations in progress fail', () => {
   const { dir } = fresh();
-  T.create(dir, 'iteration', 'A'); T.create(dir, 'iteration', 'B');
+  T.create(dir, 'iteration', 'A');
+  assert.throws(() => T.create(dir, 'iteration', 'B'), /I001 is still in progress/);
+  T.create(dir, 'iteration', 'B', { parallel: true });
   assert.ok(T.check(dir).problems.some((p) => p.includes('2 iterations in progress')));
 });
 
@@ -88,6 +91,8 @@ test('decision: needs two options; accepted needs the human words', () => {
   assert.match(text, /status: accepted/);
   assert.match(text, /decided_by: Srdjan/);
   assert.match(text, /> Drizzle\. Readable migrations matter more\./);
+  assert.ok(T.check(dir).problems.some((p) => p.includes('accepted without "Affects"')));
+  fill(f, { Affects: 'none: no code yet' });
   assert.deepEqual(T.check(dir).problems, []);
 });
 
@@ -101,9 +106,9 @@ test('challenge: points need evidence; answers carry quotes and close the challe
   const { dir } = fresh();
   const f = T.create(dir, 'challenge', 'Release 1');
   assert.ok(T.check(dir).problems.some((p) => p.includes('no points')), 'the commented example is not a point');
-  fs.appendFileSync(f, '\n### C001-1 · Upload limit untested\n- Reasoning: no test sends 2 MB\n- Evidence: tests/e2e has no size case\n- Question: add the test now?\n\n### C001-2 · Retry may double-charge\n- Reasoning: no idempotency key\n- Evidence:\n- Question: block release?\n');
+  fs.appendFileSync(f, '\n### C001-1 · Upload limit untested\n- Reasoning: no test sends 2 MB\n- Evidence: tests/e2e has no size case\n- Recommendation: change\n- Question: add the test now?\n\n### C001-2 · Retry may double-charge\n- Reasoning: no idempotency key\n- Evidence:\n- Recommendation: defer\n- Question: block release?\n');
   assert.ok(T.check(dir).problems.some((p) => p.includes('C001-2: no Evidence')));
-  fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('- Evidence:\n- Question: block', '- Evidence: src/pay.ts:40 posts without a key\n- Question: block'));
+  fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('- Evidence:\n- Recommendation', '- Evidence: src/pay.ts:40 posts without a key\n- Recommendation'));
   T.answer(dir, 'C001-1', 'change', 'Srdjan', 'Yes, add it before release.');
   let text = fs.readFileSync(f, 'utf8');
   assert.match(text, /status: open/, 'one point still open');
@@ -227,4 +232,186 @@ test('reconstructed steps pass the check and are counted apart', () => {
   const m = T.metrics(dir);
   assert.equal(m.steps_recorded_live, 1);
   assert.equal(m.steps_reconstructed, 1);
+});
+
+// ---------- v0.2.0 (C002) ----------
+
+test('C002-1: a documentation/ folder without the marker is not a record; hook and check leave it alone', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ndt-foreign-'));
+  const dir = path.join(root, 'documentation');
+  fs.mkdirSync(dir); fs.writeFileSync(path.join(dir, 'index.md'), '# User guide');
+  const r = T.check(dir);
+  assert.equal(r.code, 2);
+  assert.match(r.problems[0], /not a noni-documentation-tracking record/);
+  assert.equal(fs.existsSync(path.join(dir, 'check-log.jsonl')), false, 'nothing written into a foreign folder');
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  const hook = path.join(ROOT, 'adapters', 'claude-code', 'stop-hook.mjs');
+  const out = spawnSync('node', [hook], { input: JSON.stringify({ cwd: root }), encoding: 'utf8' });
+  assert.equal(out.stdout, '');
+  assert.match(T.status(dir), /not a noni-documentation-tracking record/);
+});
+
+test('C002-1/7: init writes the schema marker; a v0.1 record is schema 1 until upgrade', () => {
+  const { dir } = fresh();
+  assert.equal(T.recordInfo(dir).schema, 2);
+  const readme = path.join(dir, 'README.md');
+  fs.writeFileSync(readme, fs.readFileSync(readme, 'utf8').replace(/^<!--.*-->\n/, ''));
+  assert.deepEqual(T.recordInfo(dir), { schema: 1, since: null });
+  assert.match(T.status(dir), /schema: 1 \(run upgrade/);
+  T.upgrade(dir);
+  assert.equal(T.recordInfo(dir).schema, 2);
+  assert.match(T.upgrade(dir), /already at schema 2/);
+});
+
+test('C002-7: upgrade keeps old items under old rules; new items get the new rules', () => {
+  const { dir } = fresh();
+  const readme = path.join(dir, 'README.md');
+  fs.writeFileSync(readme, fs.readFileSync(readme, 'utf8').replace(/^<!--.*-->\n/, ''));
+  const old = T.create(dir, 'decision', 'Old choice');
+  fill(old, { Question: 'Q?', 'Option A': 'a', 'Option B': 'b' });
+  fs.writeFileSync(old, fs.readFileSync(old, 'utf8').replace(/proposed: .*/, 'proposed: 2026-01-01T10:00:00+01:00'));
+  T.decide(dir, 'D001', 'accepted', 'Owner', 'A.');
+  assert.deepEqual(T.check(dir).problems, [], 'v0.1 record: no Affects rule');
+  T.upgrade(dir);
+  assert.deepEqual(T.check(dir).problems, [], 'old decision still passes after upgrade');
+  const fresh2 = T.create(dir, 'decision', 'New choice');
+  fill(fresh2, { Question: 'Q?', 'Option A': 'a', 'Option B': 'b' });
+  T.decide(dir, 'D002', 'accepted', 'Owner', 'B.');
+  assert.ok(T.check(dir).problems.some((p) => p.includes('D002-new-choice.md: accepted without "Affects"')));
+});
+
+test('C002-2: metrics and the report show reconstructed share, shared timestamps', () => {
+  const { dir } = fresh();
+  const f = T.create(dir, 'iteration', 'A');
+  fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(/(## Steps\n)<!--[\s\S]*?-->/, '$1- 2026-01-01T10:00:00+01:00 · a · ok\n- 2026-01-01T10:00:00+01:00 · b · ok\n- reconstructed · c · ok\n- reconstructed · d · ok'));
+  const m = T.metrics(dir);
+  assert.equal(m.steps_reconstructed_share, 0.5);
+  assert.equal(m.steps_sharing_timestamp, 2);
+  const text = fs.readFileSync(T.report(dir), 'utf8');
+  assert.match(text, /## Record health\n- Steps: 2 recorded live, 2 reconstructed \(50% reconstructed\); 2 live steps share a timestamp/);
+});
+
+test('C002-2: hook without git compares file times instead of skipping', () => {
+  const hook = path.join(ROOT, 'adapters', 'claude-code', 'stop-hook.mjs');
+  const { root } = fresh();
+  const run = () => spawnSync('node', [hook], { input: JSON.stringify({ cwd: root }), encoding: 'utf8' }).stdout;
+  assert.equal(run(), '', 'nothing changed');
+  const later = Date.now() / 1000 + 5;
+  fs.mkdirSync(path.join(root, 'src'));
+  fs.writeFileSync(path.join(root, 'src', 'app.py'), 'x');
+  fs.utimesSync(path.join(root, 'src', 'app.py'), later, later);
+  fs.mkdirSync(path.join(root, 'node_modules'));
+  fs.writeFileSync(path.join(root, 'node_modules', 'dep.js'), 'x');
+  fs.utimesSync(path.join(root, 'node_modules', 'dep.js'), later, later);
+  const out = JSON.parse(run());
+  assert.match(out.reason, /src\/app\.py/);
+  assert.doesNotMatch(out.reason, /dep\.js/, 'dependency folders are ignored');
+  assert.match(out.reason, /no git: compared file times/);
+});
+
+test('C002-3: decide --after marks the decision; sub-minute decisions are flagged', () => {
+  const { dir } = fresh();
+  for (const t of ['One', 'Two']) {
+    const f = T.create(dir, 'decision', t);
+    fill(f, { Question: 'Q?', 'Option A': 'a', 'Option B': 'b', Affects: 'none: test' });
+  }
+  T.decide(dir, 'D001', 'accepted', 'Owner', 'I already shipped A.', { after: true });
+  T.decide(dir, 'D002', 'accepted', 'Owner', 'B.');
+  const text = fs.readFileSync(path.join(dir, 'decisions', 'D001-one.md'), 'utf8');
+  assert.match(text, /recorded_after: true/);
+  assert.match(text, /recorded after the decision was made/);
+  const m = T.metrics(dir);
+  assert.equal(m.decisions_recorded_after, 1);
+  assert.equal(m.decisions_under_60s, 1);
+  const r = fs.readFileSync(T.report(dir), 'utf8');
+  assert.match(r, /\| D001 \| One \| accepted \(recorded after\)/);
+  assert.match(r, /not marked as recorded after: D002\./);
+});
+
+test('C002-4: Affects, Evidence paths, code map and code markers are checked against the project', () => {
+  const { root, dir } = fresh();
+  fs.mkdirSync(path.join(root, 'src'));
+  fs.writeFileSync(path.join(root, 'src', 'pay.ts'), `// ${MARK} D001 idempotency key\n`);
+  const f = T.create(dir, 'decision', 'Idempotency');
+  fill(f, { Question: 'Q?', 'Option A': 'a', 'Option B': 'b', Affects: '- `src/pay.ts`\n- src/old.ts (removed)' });
+  T.decide(dir, 'D001', 'accepted', 'Owner', 'A.');
+  assert.deepEqual(T.check(dir).problems, []);
+  fill(path.join(dir, 'decisions', 'D001-idempotency.md'), {});
+  fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('- `src/pay.ts`', '- `src/pay.ts`\n- src/gone.ts'));
+  assert.ok(T.check(dir).problems.some((p) => p.includes('Affects src/gone.ts, which does not exist')));
+  fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('- src/gone.ts\n', ''));
+  const it = T.create(dir, 'iteration', 'A');
+  fill(it, { Evidence: '`src/pay.ts:1` marker; `src/missing.ts:3` gone; `docs/x.md` not a project folder; `npm test` no slash' });
+  const p = T.check(dir).problems;
+  assert.ok(p.some((x) => x.includes('refers to path src/missing.ts')));
+  assert.ok(!p.some((x) => x.includes('src/pay.ts') || x.includes('docs/x.md')));
+  fill(it, {});
+  fs.writeFileSync(it, fs.readFileSync(it, 'utf8').replace('`src/missing.ts:3` gone; ', ''));
+  fs.writeFileSync(path.join(root, 'src', 'other.ts'), `// ${MARK} D009 stale\n`);
+  assert.ok(T.check(dir).problems.some((x) => x.includes('src/other.ts:1') && x.includes(`${MARK} D009`)));
+  fs.rmSync(path.join(root, 'src', 'other.ts'));
+  T.codemap(dir);
+  let cm = fs.readFileSync(path.join(dir, 'code-map.md'), 'utf8');
+  assert.match(cm, /\| `src\/` \|/);
+  assert.doesNotMatch(cm, /`documentation\//, 'the record is not a row');
+  assert.ok(T.check(dir).problems.some((x) => x.includes('code-map.md src/: no purpose')));
+  fs.writeFileSync(path.join(dir, 'code-map.md'), cm.replace('| `src/` |  |  |', '| `src/` | Payment client | D001 |') + '| `lib/` | Gone | D404 |  |  |\n');
+  const q = T.check(dir).problems;
+  assert.ok(q.some((x) => x.includes('code-map.md lib/: path does not exist')));
+  assert.ok(q.some((x) => x.includes('refers to D404')));
+});
+
+test('C002-4: ids written as project:D003 cite another record and are not resolved', () => {
+  const { dir } = fresh();
+  const f = T.create(dir, 'iteration', 'A');
+  fill(f, { Decisions: 'see kvit:D003 and agrapp-python:I004' });
+  assert.deepEqual(T.check(dir).problems, []);
+  fill(f, {});
+  fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('see kvit:D003', 'see D003'));
+  assert.ok(T.check(dir).problems.some((p) => p.includes('refers to D003')));
+});
+
+test('C002-5: answered points need a Recommendation line under the new schema', () => {
+  const { dir } = fresh();
+  const f = T.create(dir, 'challenge', 'R');
+  fs.appendFileSync(f, '\n### C001-1 · X\n- Reasoning: r\n- Evidence: e\n- Question: q?\n');
+  T.answer(dir, 'C001-1', 'keep', 'Owner', 'accept all recommended');
+  assert.ok(T.check(dir).problems.some((p) => p.includes('without a Recommendation line')));
+});
+
+test('C002-5: a quote that starts with -- is kept; a missing value is a clear error', () => {
+  const { root, dir } = fresh();
+  const f = T.create(dir, 'decision', 'X');
+  fill(f, { Question: 'Q?', 'Option A': 'a', 'Option B': 'b' });
+  const cli = path.join(ROOT, 'scripts', 'tracking.mjs');
+  let r = spawnSync('node', [cli, 'decide', 'D001', 'rejected', '--by', 'Owner', '--quote', '--no, keep B'], { cwd: root, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(fs.readFileSync(f, 'utf8'), /> --no, keep B/);
+  r = spawnSync('node', [cli, 'decide', 'D001', 'rejected', '--by', 'Owner', '--quote'], { cwd: root, encoding: 'utf8' });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /--quote needs a value/);
+  assert.deepEqual(T.parseArgs(['decide', '--quote=a b', '--after']).opt, { quote: 'a b', after: true });
+});
+
+test('C002-6: proposals get ids and stay in the report until closed; status flags a stale report', () => {
+  const { dir } = fresh();
+  const f = T.create(dir, 'iteration', 'A');
+  const id = T.proposalAdd(dir, 'Cache deps in CI', { from: 'I001' });
+  assert.equal(id, 'P001');
+  assert.deepEqual(T.check(dir).problems, []);
+  fill(f, { 'Proposals for improvement': 'P001' });
+  assert.deepEqual(T.check(dir).problems, [], 'P ids resolve');
+  let r = T.report(dir);
+  assert.match(fs.readFileSync(r, 'utf8'), /## Open proposals\n[\s\S]*\| P001 \| Cache deps in CI \| I001 \|/);
+  fs.writeFileSync(r, fs.readFileSync(r, 'utf8').replace(/<!-- fill[\s\S]*?-->/g, 'Filled.'));
+  const past = Date.now() / 1000 - 60;
+  fs.utimesSync(r, past, past);
+  assert.match(T.status(dir), /older than the latest record change/);
+  fs.utimesSync(r, past, past);
+  for (const f2 of [f, path.join(dir, 'proposals.md'), path.join(dir, 'risks.md')]) fs.utimesSync(f2, past - 10, past - 10);
+  T.upgrade(dir); // README edits (upgrade) do not make a report stale
+  assert.doesNotMatch(T.status(dir), /older than/);
+  T.proposalSet(dir, 'P001', 'done', 'cache added');
+  assert.match(T.status(dir), /open proposals: none/);
+  assert.throws(() => T.proposalSet(dir, 'P001', 'maybe'), /status must be one of/);
 });

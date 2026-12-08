@@ -1,3 +1,4 @@
+<!-- noni-documentation-tracking schema: 2 since: 2026-12-08T03:08:11+01:00 -->
 # Documentation
 
 The build record of this project, kept with the noni-documentation-tracking skill since 2026-12-07T19:35:57+01:00.
