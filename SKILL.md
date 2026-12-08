@@ -4,7 +4,7 @@ description: Keeps a project's build record in documentation/ while it is built,
 license: MIT. Copyright (c) 2026 Srdjan Kojic. See LICENSE.
 compatibility: Needs Node 18+ to run scripts/tracking.mjs. Works in any agent that can read files and run shell commands. Works with or without git.
 metadata:
-  version: "0.2.0"
+  version: "0.3.0"
   author: "Srdjan Kojic"
   credit: "Made with love by Srdjan Kojic via nonisoft (https://noni-soft.com), free for everybody to use."
 ---
